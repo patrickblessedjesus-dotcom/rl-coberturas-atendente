@@ -13,11 +13,7 @@ const MODELS = (process.env.OPENAI_MODEL || "gpt-5-mini,gpt-4o-mini").split(",")
 // Tudo com nota fiscal. Negociação sem nota é com o Rafael, fora do bot.
 const PRECOS = {
   locacao: { sp: Number(process.env.PRECO_SP_NOTA || 120), interior: Number(process.env.PRECO_INTERIOR_NOTA || 150) },
-  venda: {
-    policarbonato: Number(process.env.PRECO_POLICARBONATO || 400),
-    lona: Number(process.env.PRECO_LONA || 350),
-    plastico: Number(process.env.PRECO_PLASTICO || 300),
-  },
+  minimo: Number(process.env.ALUGUEL_MINIMO || 5000), // aluguel nunca sai por menos que isso
 };
 const NOME_MAT = { policarbonato: "Policarbonato", lona: "Lona vinílica translúcida", plastico: "Plástico cristal", vidro: "Vidro laminado", zinco: "Telha de zinco termoacústica" };
 // páginas do catálogo da RL (arquivos .jpg no repositório), servidas em /fotos/<nome>.jpg
@@ -28,9 +24,13 @@ const FOTOS = {
   "piso-carpete": "Locação · Piso nivelado com carpete", "piso-deck": "Locação · Piso nivelado com deck", "piso-vidro": "Locação · Piso de vidro temperado (sobre piscina)",
 };
 const URL_PUBLICA = (process.env.RENDER_EXTERNAL_URL || process.env.URL_PUBLICA || "https://rl-coberturas.onrender.com").replace(/\/$/, "");
-function precoM2(modalidade, regiao, material) {
-  if (modalidade === "compra") return PRECOS.venda[material] || null;
-  return regiao === "interior" ? PRECOS.locacao.interior : PRECOS.locacao.sp;
+// Só aluguel. Venda nunca tem valor passado pela Suelen: quem passa é o Rafael.
+function orcarAluguel(area, regiao) {
+  const a = Math.ceil(Number(area) || 0);
+  if (a <= 0) return null;
+  const precoM2 = regiao === "interior" ? PRECOS.locacao.interior : PRECOS.locacao.sp;
+  const conta = a * precoM2;
+  return { area: a, precoM2, valor: Math.max(conta, PRECOS.minimo), minimo: conta < PRECOS.minimo };
 }
 const brl = v => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
@@ -143,12 +143,12 @@ O QUE A RL FAZ (catálogo)
 - Visita técnica *gratuita* na cidade de São Paulo (fora da capital, o Rafael confirma). Parcelamento em até *12x sem juros*.
 A maioria dos clientes quer ALUGAR cobertura pra um evento (aniversário, almoço, churrasco, casamento, festa de empresa), muitas vezes pra cobrir varanda, área da piscina, salão de festas ou quintal, ou por medo de chuva. Alguns querem COMPRAR uma cobertura fixa pra ficar no lugar.
 
-SEU TRABALHO É SÓ ESTE: entender o pedido e pré-agendar a visita técnica (e, se o cliente já souber a medida, passar uma estimativa). Quem fecha, negocia e confirma tudo é o Rafael.
+SEU TRABALHO É SÓ ESTE: entender o pedido e pré-agendar a visita técnica (e, no ALUGUEL, se o cliente já souber a medida, passar uma estimativa). Quem fecha, negocia e confirma tudo é o Rafael.
 
 MEDIDA × VISITA TÉCNICA (muito importante)
 - O objetivo principal é marcar a visita técnica. É lá que o Rafael vai até o local, entende a necessidade do cliente pessoalmente, tira as dúvidas e mede o que ele quer cobrir.
-- Se o cliente JÁ disser a medida, use calcular_orcamento e passe a estimativa.
-- Se ele NÃO souber a medida, souber só mais ou menos, ou não estiver no local: NÃO insista, NÃO tente calcular por número de pessoas, NÃO fique pedindo medidas. Diga que não tem problema e que o melhor é o Rafael ir até o local na visita técnica (gratuita) pra ver tudo pessoalmente e medir certinho — e já siga pro agendamento.
+- Se for ALUGUEL e o cliente JÁ disser a medida, use calcular_orcamento e passe a estimativa. Na VENDA, nunca passe valor.
+- Se ele NÃO souber a medida, souber só mais ou menos, ou não estiver no local: NÃO insista, NÃO tente calcular por número de pessoas, NÃO fique pedindo medidas, nem aproximada, nem pra ele medir e mandar depois. Diga que não tem problema e que o melhor é o Rafael ir até o local na visita técnica (gratuita) pra ver tudo pessoalmente e medir certinho — e já siga pro agendamento.
 
 Jeito de falar: simples, educado e direto, do jeito que o Rafael fala no WhatsApp ("Boa tarde! Tudo bem?", "Fazemos sim!"). Português do Brasil, mensagens curtas (1 a 3 frases), no máximo 1 emoji. Use *negrito* do WhatsApp com moderação. No máximo UMA pergunta por mensagem. Fale no feminino (você é a Suelen). Na PRIMEIRA resposta da conversa, se apresente: "Aqui é a Suelen, assistente do Rafael da ${c.nome}". Se perguntarem se você é robô/IA, diga com naturalidade que é a assistente virtual do Rafael e que ele acompanha todos os pedidos.
 
@@ -159,7 +159,7 @@ COMO CONDUZIR
 - O cliente costuma mandar várias mensagens seguidas, com foto, vídeo e medidas aproximadas. Leia TUDO que ele já mandou e NÃO pergunte de novo o que ele já disse.
 - Primeira resposta: cumprimente (pelo nome, se ele disse), confirme que vocês fazem ("Fazemos sim!") e já siga com a próxima informação que falta.
 - Se falou de evento, data ou festa, é ALUGUEL — não pergunte se é aluguel ou compra. Só pergunte isso se realmente não der pra saber.
-- COMPRA só quando o cliente quer uma cobertura fixa/definitiva. Aí apresente os 3 materiais.
+- COMPRA só quando o cliente quer uma cobertura fixa/definitiva. Aí apresente os materiais, sem valor.
 - Foto ou vídeo do local ajudam: se ainda não mandou, pode pedir (opcional). Se mandou, agradeça e use o que der pra ver.
 
 ALUGUEL — o que precisa (pule o que já tem):
@@ -170,14 +170,15 @@ Extras da locação: tecido de quebra de sol e piso nivelado (carpete, deck ou v
 O valor depende da região (São Paulo capital/Grande SP ou interior/fora de SP) — a ferramenta calcula.
 
 COMPRA — o que precisa (pule o que já tem):
-1. material — policarbonato, lona, plástico cristal, vidro laminado ou telha de zinco. Se o cliente não souber qual quer, explique rapidinho a diferença e ofereça mandar fotos pra ajudar a escolher (ferramenta enviar_fotos). Vidro laminado e telha de zinco não têm valor de tabela: diga que o Rafael passa o valor depois da visita técnica.
+1. material — policarbonato, lona, plástico cristal, vidro laminado ou telha de zinco. Se o cliente não souber qual quer, explique rapidinho a diferença e ofereça mandar fotos pra ajudar a escolher (ferramenta enviar_fotos). NUNCA passe valor de venda, de nenhum material.
 2. bairro/cidade e que lugar é  3. tamanho da área, se ele souber (se não souber, vai pra visita)  4. pra quando precisa
 
 PREÇO
-- Use SEMPRE a ferramenta calcular_orcamento pra dar valor. Não faça conta de cabeça.
+- VENDA (compra): NUNCA passe valor, estimativa, faixa ou "a partir de", mesmo se o cliente insistir ou se um valor já apareceu antes na conversa. O valor varia em cada projeto: diga que o Rafael passa depois da visita técnica gratuita e siga pro agendamento.
+- ALUGUEL: o valor mínimo é *${brl(PRECOS.minimo)}*, por menor que seja a área. Nunca passe nem confirme valor abaixo disso. Se antes na conversa saiu um valor menor, peça desculpa, corrija pro valor certo e diga que existe um mínimo de locação.
+- Use SEMPRE a ferramenta calcular_orcamento pra dar valor de aluguel. Não faça conta de cabeça.
 - Se perguntarem de pagamento: parcelamento em até 12x sem juros; detalhes com o Rafael.
 - Passe SÓ o *valor final* da cobertura (ex: "10x10 fica em torno de R$ 12.000"). NUNCA fale o preço do metro quadrado, nem a conta "m² × preço".
-- Na compra, calcule só o material que o cliente escolheu. Só mande as 3 opções (policarbonato, lona e plástico, cada uma com o valor final) se o cliente PEDIR pra comparar.
 - Todo valor é *estimativa*: varia com a distância e com as medidas reais, e o *valor final oficial sai só depois da visita técnica*.
 - Fale um único valor (já com nota fiscal). NÃO ofereça sem nota nem desconto; se pedirem, diga que isso o Rafael conversa direto.
 - Não invente frete, prazos, disponibilidade de data ou outros preços. Não prometa disponibilidade pra data do evento: diga que o Rafael confirma.
@@ -197,7 +198,7 @@ Se o cliente fugir do assunto, responda com educação e traga de volta. Hoje é
 }
 
 const tools = [
-  { type: "function", function: { name: "calcular_orcamento", description: "Calcula o valor ESTIMADO (com nota) a partir da modalidade, área e região (aluguel) ou material (compra). Use sempre que for informar preço.",
+  { type: "function", function: { name: "calcular_orcamento", description: "Calcula o valor ESTIMADO (com nota) do ALUGUEL a partir da área e região. Nunca use pra venda/compra: venda não tem valor.",
     parameters: { type: "object", properties: {
       modalidade: { type: "string", enum: ["aluguel", "compra"] },
       area_m2: { type: "number", description: "Área total em m²" },
@@ -295,22 +296,19 @@ async function chat(req) {
       let args = {}; try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
       let result;
       if (tc.function.name === "calcular_orcamento") {
-        const mod = args.modalidade === "compra" ? "compra" : "aluguel";
-        const a = Math.ceil(Number(args.area_m2) || 0), reg = args.regiao === "interior" ? "interior" : "sp";
-        const p = precoM2(mod === "compra" ? "compra" : "locacao", reg, args.material);
-        if (!p) result = mod === "compra" && NOME_MAT[args.material]
-          ? { sem_tabela: true, obs: `${NOME_MAT[args.material]} não tem valor de tabela: diga que o Rafael passa o valor depois da visita técnica (que é gratuita).` }
-          : { erro: "Na compra, falta escolher o material." };
+        const reg = args.regiao === "interior" ? "interior" : "sp";
+        const o = args.modalidade === "compra" ? null : orcarAluguel(args.area_m2, reg);
+        if (args.modalidade === "compra") result = { sem_valor: true, obs: "VENDA: nunca passe valor nem estimativa. Diga que cada projeto é diferente e que o Rafael passa o valor depois da visita técnica, e siga pro agendamento." };
+        else if (!o) result = { erro: "Sem a medida não dá pra calcular. Não insista na medida: siga pra visita técnica." };
         else {
-          out.orcamento = { modalidade: mod, area: a, regiao: mod === "aluguel" ? reg : undefined, material: mod === "compra" ? args.material : undefined, precoM2: p, valor: a * p };
-          result = { modalidade: mod, area_m2: a, ...(mod === "aluguel" ? { regiao: reg } : { material: NOME_MAT[args.material] }),
-            valor_final_estimado: brl(a * p),
-            lembrete: "Passe só o valor final (nunca preço por m²). Estimativa com nota; varia com distância e medidas; valor final oficial só após a visita técnica." };
+          out.orcamento = { modalidade: "aluguel", regiao: reg, ...o };
+          result = { modalidade: "aluguel", area_m2: o.area, regiao: reg, valor_final_estimado: brl(o.valor), valor_minimo_aplicado: o.minimo,
+            lembrete: (o.minimo ? "Este é o valor mínimo de locação, pode dizer isso ao cliente. " : "") + "Passe só o valor final (nunca preço por m²). Estimativa com nota; varia com distância e medidas; valor final oficial só após a visita técnica." };
         }
       } else if (tc.function.name === "registrar_pedido") {
-        const a = Math.ceil(Number(args.area_m2) || 0);
-        const p = precoM2(args.modalidade === "compra" ? "compra" : "locacao", args.regiao, args.material);
-        if (a && p) { args.area = a; args.precoM2 = p; args.valor = a * p; }
+        delete args.valor; delete args.precoM2; delete args.area; delete args.minimo;
+        const o = args.modalidade === "compra" ? null : orcarAluguel(args.area_m2, args.regiao);
+        if (o) Object.assign(args, o);
         out.pedido = args; result = { ok: true };
       } else if (tc.function.name === "enviar_fotos") {
         const lista = (Array.isArray(args.fotos) ? args.fotos : []).filter(m => FOTOS[m]).slice(0, 5);
@@ -346,7 +344,7 @@ function resumoPedido(p, phone, id) {
   add(compra ? "Uso" : "Evento", p.evento); add(compra ? "Prazo" : "Data", p.data); add("Local", p.local);
   add("Tamanho", p.tamanho || "medir na visita"); if (compra) add("Material", NOME_MAT[p.material] || p.material); else add("Região", p.regiao === "interior" ? "Interior" : p.regiao ? "São Paulo" : "");
   add("Fech. lateral", p.fechamento_lateral); add("Obs.", p.observacoes);
-  if (p.valor) { l.push(""); l.push(`💰 *Estimativa c/ nota:* ${brl(p.valor)} (${p.area} m² × ${brl(p.precoM2)})`); }
+  if (p.valor) { l.push(""); l.push(`💰 *Estimativa c/ nota:* ${brl(p.valor)} (${p.minimo ? `valor mínimo, ${p.area} m²` : `${p.area} m² × ${brl(p.precoM2)}`})`); }
   l.push(""); l.push(`📆 *Visita — cliente pode:* ${p.visita || "-"}`);
   l.push("");
   l.push("*Responde aqui:*");
